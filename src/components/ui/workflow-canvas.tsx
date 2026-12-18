@@ -79,6 +79,7 @@ const shortcuts = [
   ["Zoom", "Pinch, Ctrl / ⌘ + scroll, or + / −"],
   ["Move a node", "Drag or Alt + arrow keys"],
   ["Select a node", "Click or press Enter"],
+  ["Select all nodes", "Ctrl / ⌘ + A on the canvas"],
   ["Connect", "Drag an output to an input"],
   [
     "Connect by keyboard",
@@ -103,7 +104,9 @@ export function WorkflowCanvas() {
   const frame = useRef<HTMLDivElement>(null);
   const [dialog, setDialog] = useState<"add" | "help" | "rename" | null>(null);
   const saved = state.saved;
-  const current = nodes.find((node) => node.id === selected);
+  const current = selected.length === 1
+    ? nodes.find((node) => node.id === selected[0])
+    : undefined;
 
   useLayoutEffect(() => {
     const element = frame.current!;
@@ -240,7 +243,7 @@ export function WorkflowCanvas() {
             <Node
               value={id}
               aria-label={name}
-              aria-pressed={selected === id}
+              aria-pressed={selected.includes(id)}
               aria-description={
                 targets.length
                   ? "Connected to " + targets.join(", ")
@@ -303,7 +306,7 @@ export function WorkflowCanvas() {
                 </Port>
               );
             })}
-            {selected === id && !moving && (
+            {current?.id === id && !moving && (
               <div
                 className={`${bar} pointer-events-auto absolute right-0 bottom-full mb-2`}
               >

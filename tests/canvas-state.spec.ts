@@ -11,7 +11,7 @@ test("document helpers share immutable data and preserve non-document fields", (
     nodes: [{ id: "a", kind: "delay", name: "Wait" }],
     positions: { a: { x: 40, y: 80 } },
     edges: [],
-    selected: "a",
+    selected: ["a"],
     viewport: { x: 10, y: 20, zoom: 2 },
     moving: { keys: ["a"], dx: 10, dy: 20 },
     connecting: null,
@@ -31,7 +31,7 @@ test("document helpers share immutable data and preserve non-document fields", (
   const source = {
     ...state,
     positions: { a: { x: 0, y: 0 } },
-    selected: null,
+    selected: [],
     saved: true,
     past: [document],
   };
@@ -40,4 +40,7 @@ test("document helpers share immutable data and preserve non-document fields", (
   expect(restored).toEqual({ ...before, positions: source.positions });
   expect(state).toEqual(before);
   expect(restoreCanvasDocument(restored, document)).toEqual(before);
+  const empty = restoreCanvasDocument(state, { nodes: [], positions: {}, edges: [] });
+  expect(empty.selected).toEqual([]);
+  expect(restoreCanvasDocument(empty, document).selected).toEqual([]);
 });

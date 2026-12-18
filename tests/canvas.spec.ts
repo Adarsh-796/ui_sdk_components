@@ -30,6 +30,68 @@ test("select, deselect, move, undo, redo and invalidate redo", async ({ page }) 
   await expect(button(page, "Redo")).toBeDisabled();
 });
 
+test("selection actions only affect existing nodes and leave redo intact", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const path = "/src/primitives/canvas.ts";
+    const { canvas }: typeof import("../src/primitives/canvas") = await import(path);
+    const instance = canvas({ id: "selection-test" });
+    const { api, get } = instance;
+    try {
+      api.rename("start", "Edited");
+      api.history("past");
+      const saved = localStorage.getItem("flowboard.v1");
+      api.select("start");
+      api.deselect("rule");
+      api.select("missing");
+      const single = get().selected;
+      api.toggle("start");
+      const toggledOff = get().selected;
+      api.toggle("rule");
+      const toggledOn = get().selected;
+      api.selectAll();
+      api.selectAll();
+      api.deselect("clean");
+      const remaining = get().selected.toSorted();
+      api.select(null);
+      return {
+        single, toggledOff, toggledOn, remaining, cleared: get().selected,
+        past: get().past.length, future: get().future.length,
+        persisted: saved === localStorage.getItem("flowboard.v1"),
+      };
+    } finally {
+      instance.destroy();
+    }
+  });
+  expect(result).toEqual({
+    single: ["start"], toggledOff: [], toggledOn: ["rule"],
+    remaining: ["rule", "save", "send", "start"], cleared: [],
+    past: 0, future: 1, persisted: true,
+  });
+});
+
+test("selection survives unrelated deletion and only retains surviving IDs", async ({ page }) => {
+  const lead = button(page, "New lead");
+  const other = button(page, "Format data");
+  const selected = page.getByRole("button", { pressed: true });
+  await lead.click();
+  await other.press("Delete");
+  await expect(lead).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Undo").click();
+  await lead.press("Control+a");
+  await expect(selected).toHaveCount(5);
+  await expect(button(page, "Rename node")).toHaveCount(0);
+  await button(page, "Redo").click();
+  await expect(selected).toHaveCount(4);
+  await button(page, "Undo").click();
+  await expect(selected).toHaveCount(4);
+  await expect(other).toHaveAttribute("aria-pressed", "false");
+  await other.click();
+  await expect(selected).toHaveCount(1);
+  await expect(other).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.click(100, 150);
+  await expect(selected).toHaveCount(0);
+});
+
 test("add, rename, reload and delete", async ({ page }) => {
   await button(page, "Add node").click();
   await page.getByText("Delay", { exact: true }).click();

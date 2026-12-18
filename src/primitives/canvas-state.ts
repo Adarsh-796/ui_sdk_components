@@ -19,7 +19,7 @@ export type CanvasDocument = GraphDocument<Step>;
 
 type EditorState = {
   viewport: Viewport;
-  selected: string | null;
+  selected: string[];
 };
 
 type InteractionState = {
@@ -81,5 +81,10 @@ export function restoreCanvasDocument(
   state: CanvasState,
   document: CanvasDocument,
 ): CanvasState {
-  return { ...state, ...extractCanvasDocument(document) };
+  let selected = state.selected;
+  if (selected.length && document.nodes !== state.nodes) {
+    const ids = new Set(document.nodes.map((node) => node.id));
+    selected = selected.filter((id) => ids.has(id));
+  }
+  return { ...state, ...extractCanvasDocument(document), selected };
 }

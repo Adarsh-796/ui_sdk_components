@@ -1,6 +1,8 @@
 ﻿import {
+  createChange,
   createConnect,
   createMove,
+  createSelection,
   createViewport,
   definePrimitive,
 } from "@ui-sdk/core";
@@ -78,7 +80,7 @@ export const canvas = definePrimitive({
   state: (): CanvasState => ({
     ...loadDocument(),
     viewport: { x: 0, y: 0, zoom: 1 },
-    selected: null,
+    selected: [],
     moving: null,
     connecting: null,
     past: [],
@@ -105,9 +107,6 @@ export const canvas = definePrimitive({
           ...restoreCanvasDocument(state, document),
           ...patch,
           saved: persist ? saveDocument(document) : state.saved,
-          selected: document.nodes.some((node) => node.id === state.selected)
-            ? state.selected
-            : null,
           connecting: restoring ? null : state.connecting,
           moving: restoring ? null : state.moving,
         });
@@ -132,6 +131,32 @@ export const canvas = definePrimitive({
       },
     });
     const label = (id: string) => graph.getNode(id)?.name ?? id;
+    const change = createChange(context);
+    const selection = createSelection(context, {
+      key: "selected",
+      order: () => get().nodes.map((node) => node.id),
+      selectable: (id) => Boolean(graph.getNode(id)),
+      multiple: () => true,
+      set: (ids, details) => change("selected", ids, details),
+    });
+    function clear() {
+      if (get().selected.length) change("selected", [], { reason: "clear" });
+    }
+    function select(id: string | null) {
+      if (id === null) return clear();
+      selection.choose(id, { reason: "item-press" });
+    }
+    function toggle(id: string) {
+      selection.toggle(id, { reason: "item-press" });
+    }
+    function deselect(id: string) {
+      if (selection.isSelected(id)) toggle(id);
+    }
+    function selectAll() {
+      const { selected, nodes } = get();
+      if (selected.length < nodes.length)
+        selection.toggleAll({ reason: "select-all" });
+    }
     const move = createMove(context, {
       key: "positions",
       draft: "moving",
@@ -185,7 +210,7 @@ export const canvas = definePrimitive({
       )
         y += 120;
       if (!graph.addNode({ id, kind, name: types[kind][0] }, { x, y })) return;
-      set({ selected: id });
+      select(id);
       viewport.reveal(
         { left: x, top: y, right: x + width, bottom: y + height },
         { padding: 60 },
@@ -195,7 +220,6 @@ export const canvas = definePrimitive({
       if (!graph.removeNode(id)) return;
       const { moving } = get();
       set({
-        selected: null,
         connecting: null,
         moving: moving?.keys.includes(id) ? null : moving,
       });
@@ -209,7 +233,11 @@ export const canvas = definePrimitive({
       remove,
       history,
       documentHistory,
-      select: (selected: string | null) => set({ selected }),
+      select,
+      deselect,
+      toggle,
+      clear,
+      selectAll,
       disconnect: graph.removeEdge,
       rename(id: string, name: string) {
         if (name.trim() && name.trim() !== label(id))
@@ -224,14 +252,19 @@ export const canvas = definePrimitive({
         wheel: (event, { api }) => api.viewport.wheel(event),
         pointerdown: (event, { el, api }) => {
           if (event.target !== el) return;
-          api.select(null);
+          api.clear();
           api.connect.cancel();
           api.viewport.pointerdown(event);
         },
         keydown: (event, { api }) => {
           if (api.connect.active()) api.connect.keydown(event);
-          else if (event.key === "Escape") api.select(null);
-          else api.viewport.keydown(event);
+          else if (event.key === "Escape") api.clear();
+          else if (
+            (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a"
+          ) {
+            event.preventDefault();
+            api.selectAll();
+          } else api.viewport.keydown(event);
         },
       },
     }),
