@@ -4,13 +4,13 @@
   createViewport,
   definePrimitive,
 } from "@ui-sdk/core";
+import { createGraph } from "../behaviors/graph";
 import {
   extractCanvasDocument,
   restoreCanvasDocument,
   types,
   type CanvasDocument,
   type CanvasState,
-  type Edge,
   type Kind,
 } from "./canvas-state";
 
@@ -118,15 +118,26 @@ export const canvas = definePrimitive({
         moving: null,
       });
     }
-    const label = (id: string) =>
-      get().nodes.find((node) => node.id === id)?.name ?? id;
+    const graph = createGraph(context, {
+      set: commit,
+      portDirection: ({ kind }, port) => {
+        if (port === "in" && kind !== "webhook") return "input";
+        if (outputs(kind).includes(port)) return "output";
+      },
+    });
+    const label = (id: string) => graph.getNode(id)?.name ?? id;
     const move = createMove(context, {
       key: "positions",
       draft: "moving",
       step: () => 10,
       label,
       scale: () => get().viewport.zoom,
-      set: (positions) => commit({ positions }),
+      set: (positions) => {
+        const current = get().positions;
+        if (Object.keys(positions).some((id) => !Object.hasOwn(current, id)))
+          return false;
+        return commit({ positions });
+      },
     });
     const connect = createConnect(context, {
       slot: "port",
@@ -136,12 +147,8 @@ export const canvas = definePrimitive({
         const [id, port] = key.split(":");
         return label(id) + " " + port;
       },
-      canConnect: (from, to) =>
-        !from.endsWith(":in") &&
-        to.endsWith(":in") &&
-        from.split(":")[0] !== to.split(":")[0] &&
-        !get().edges.some((edge) => edge.from === from && edge.to === to),
-      connect: (from, to) => commit({ edges: [...get().edges, { from, to }] }),
+      canConnect: graph.canConnect,
+      connect: graph.addEdge,
     });
     function fit() {
       const points = Object.values(get().positions);
@@ -160,7 +167,7 @@ export const canvas = definePrimitive({
     }
     function add(kind: Kind) {
       const id = crypto.randomUUID();
-      const { nodes, positions } = get();
+      const { positions } = get();
       const rect = viewport.visible();
       const x = Math.round((rect.left + rect.right - width) / 2 / 10) * 10;
       let y = Math.round((rect.top + rect.bottom - height) / 2 / 10) * 10;
@@ -171,10 +178,7 @@ export const canvas = definePrimitive({
         )
       )
         y += 120;
-      commit({
-        nodes: [...nodes, { id, kind, name: types[kind][0] }],
-        positions: { ...positions, [id]: { x, y } },
-      });
+      if (!graph.addNode({ id, kind, name: types[kind][0] }, { x, y })) return;
       set({ selected: id });
       viewport.reveal(
         { left: x, top: y, right: x + width, bottom: y + height },
@@ -182,16 +186,13 @@ export const canvas = definePrimitive({
       );
     }
     function remove(id: string) {
-      const { nodes, positions, edges } = get();
-      const { [id]: _removed, ...remaining } = positions;
-      commit({
-        positions: remaining,
-        nodes: nodes.filter((n) => n.id !== id),
-        edges: edges.filter(
-          (e) => !e.from.startsWith(id + ":") && !e.to.startsWith(id + ":"),
-        ),
+      if (!graph.removeNode(id)) return;
+      const { moving } = get();
+      set({
+        selected: null,
+        connecting: null,
+        moving: moving?.keys.includes(id) ? null : moving,
       });
-      set({ selected: null, connecting: null });
     }
     return {
       viewport,
@@ -202,15 +203,10 @@ export const canvas = definePrimitive({
       remove,
       history,
       select: (selected: string | null) => set({ selected }),
-      disconnect: (edge: Edge) =>
-        commit({ edges: get().edges.filter((e) => e !== edge) }),
+      disconnect: graph.removeEdge,
       rename(id: string, name: string) {
         if (name.trim() && name.trim() !== label(id))
-          commit({
-            nodes: get().nodes.map((n) =>
-              n.id === id ? { ...n, name: name.trim() } : n,
-            ),
-          });
+          graph.updateNode(id, { name: name.trim() });
       },
     };
   },

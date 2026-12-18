@@ -1,4 +1,7 @@
-import type { ConnectDraft, MoveDraft, MovePoint, Viewport } from "@ui-sdk/core";
+import type { ConnectDraft, MoveDraft, Viewport } from "@ui-sdk/core";
+import type { GraphDocument } from "../behaviors/graph";
+
+export type { Edge } from "../behaviors/graph";
 
 export const types = {
   webhook: ["Webhook", "Receive data"],
@@ -11,13 +14,7 @@ export const types = {
 
 export type Kind = keyof typeof types;
 type Step = Readonly<{ id: string; kind: Kind; name: string }>;
-export type Edge = Readonly<{ from: string; to: string }>;
-
-export type CanvasDocument = {
-  readonly nodes: readonly Step[];
-  readonly positions: Readonly<Record<string, Readonly<MovePoint>>>;
-  readonly edges: readonly Edge[];
-};
+export type CanvasDocument = GraphDocument<Step>;
 
 type EditorState = {
   viewport: Viewport;

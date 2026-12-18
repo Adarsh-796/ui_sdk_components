@@ -83,6 +83,21 @@ test("pan and zoom stay out of history, dragging scales and snaps", async ({ pag
   await expect(button(page, "125%")).toBeVisible();
 });
 
+test("releasing a drag after deletion cannot restore a removed position", async ({ page }) => {
+  const lead = button(page, "New lead");
+  await lead.focus();
+  await lead.hover();
+  await page.mouse.down();
+  await page.mouse.move(240, 450, { steps: 5 });
+  await page.keyboard.press("Delete");
+  await page.mouse.up();
+  await expect(lead).toHaveCount(0);
+  expect((await graph(page)).positions.start).toBeUndefined();
+  await button(page, "Undo").click();
+  await expect(lead).toBeVisible();
+  expect((await graph(page)).positions.start).toEqual({ x: 0, y: 0 });
+});
+
 test("keyboard connection cancels with Escape, then reconnects", async ({ page }) => {
   const edge = button(page, "Disconnect New lead from Format data");
   await edge.click();
