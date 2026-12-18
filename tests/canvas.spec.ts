@@ -137,6 +137,24 @@ test("invalid JSON falls back to the sample and failed writes keep edits in memo
   await expect(button(page, "New lead")).toBeVisible();
 });
 
+test("edits preserve earlier documents and persist only document fields", async ({ page }) => {
+  const lead = button(page, "New lead");
+  await lead.press("Alt+ArrowRight");
+  const moved = await graph(page);
+  expect(Object.keys(moved).sort()).toEqual(["edges", "nodes", "positions"]);
+  await lead.click();
+  await button(page, "Rename node").click();
+  await page.getByLabel("Node name").fill("Incoming");
+  await button(page, "Save").click();
+  await button(page, "Disconnect Incoming from Format data").click();
+  await button(page, "Incoming").press("Alt+ArrowDown");
+  const edited = await graph(page);
+  for (let i = 0; i < 3; i++) await button(page, "Undo").click();
+  expect(await graph(page)).toEqual(moved);
+  for (let i = 0; i < 3; i++) await button(page, "Redo").click();
+  expect(await graph(page)).toEqual(edited);
+});
+
 test("the SDK agent can discover the named workflow", async ({ page }) => {
   await page.goto("/tests/profile.html");
   await expect(button(page, "New lead")).toBeVisible();

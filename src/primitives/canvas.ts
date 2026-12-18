@@ -3,33 +3,23 @@
   createMove,
   createViewport,
   definePrimitive,
-  type ConnectDraft,
-  type MoveDraft,
-  type MovePoint,
 } from "@ui-sdk/core";
+import {
+  extractCanvasDocument,
+  restoreCanvasDocument,
+  types,
+  type CanvasDocument,
+  type CanvasState,
+  type Edge,
+  type Kind,
+} from "./canvas-state";
 
-export const types = {
-  webhook: ["Webhook", "Receive data"],
-  transform: ["Transform", "Edit fields"],
-  condition: ["Condition", "Split by rule"],
-  table: ["Spreadsheet", "Append row"],
-  email: ["Email", "Send message"],
-  delay: ["Delay", "Wait for a duration"],
-};
-
-export type Kind = keyof typeof types;
-type Step = { id: string; kind: Kind; name: string };
-type Edge = { from: string; to: string };
-type Graph = {
-  nodes: Step[];
-  positions: Record<string, MovePoint>;
-  edges: Edge[];
-};
+export { types, type Kind } from "./canvas-state";
 
 export const width = 214;
 export const height = 84;
 const storageKey = "flowboard.v1";
-const sample: Graph = {
+const sample: CanvasDocument = {
   nodes: [
     { id: "start", kind: "webhook", name: "New lead" },
     { id: "clean", kind: "transform", name: "Format data" },
@@ -52,19 +42,19 @@ const sample: Graph = {
   ],
 };
 
-function loadGraph(): Graph {
+function loadDocument(): CanvasDocument {
   try {
     const saved = localStorage.getItem(storageKey);
-    if (saved) return JSON.parse(saved);
+    if (saved) return extractCanvasDocument(JSON.parse(saved));
   } catch {
     return sample;
   }
   return sample;
 }
 
-function saveGraph(graph: Graph) {
+function saveDocument(document: CanvasDocument) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(graph));
+    localStorage.setItem(storageKey, JSON.stringify(document));
     return true;
   } catch {
     return false;
@@ -83,15 +73,15 @@ export function offset(port: string) {
 
 export const canvas = definePrimitive({
   name: "workflow",
-  state: () => ({
-    ...loadGraph(),
-    saved: true,
+  state: (): CanvasState => ({
+    ...loadDocument(),
     viewport: { x: 0, y: 0, zoom: 1 },
-    moving: null as MoveDraft | null,
-    connecting: null as ConnectDraft | null,
-    selected: null as string | null,
-    past: [] as Graph[],
-    future: [] as Graph[],
+    selected: null,
+    moving: null,
+    connecting: null,
+    past: [],
+    future: [],
+    saved: true,
   }),
   api: (context) => {
     const { get, set } = context.store;
@@ -101,13 +91,9 @@ export const canvas = definePrimitive({
       minZoom: () => 0.05,
       maxZoom: () => 2.5,
     });
-    function snapshot(): Graph {
-      const { nodes, edges, positions } = get();
-      return { nodes, edges, positions };
-    }
-    function commit(changes: Partial<Graph>) {
-      const before = snapshot();
-      const saved = saveGraph({ ...before, ...changes });
+    function commit(changes: Partial<CanvasDocument>) {
+      const before = extractCanvasDocument(get());
+      const saved = saveDocument({ ...before, ...changes });
       set({
         ...changes,
         saved,
@@ -117,15 +103,16 @@ export const canvas = definePrimitive({
       return true;
     }
     function history(direction: "past" | "future") {
-      const stack = get()[direction];
+      const state = get();
+      const stack = state[direction];
       const previous = stack.at(-1);
       if (!previous) return;
       const other = direction === "past" ? "future" : "past";
       set({
-        ...previous,
-        saved: saveGraph(previous),
+        ...restoreCanvasDocument(state, previous),
+        saved: saveDocument(previous),
         [direction]: stack.slice(0, -1),
-        [other]: [...get()[other], snapshot()],
+        [other]: [...state[other], extractCanvasDocument(state)],
         selected: null,
         connecting: null,
         moving: null,
@@ -195,9 +182,8 @@ export const canvas = definePrimitive({
       );
     }
     function remove(id: string) {
-      const { nodes, positions, edges } = snapshot();
-      const remaining = { ...positions };
-      delete remaining[id];
+      const { nodes, positions, edges } = get();
+      const { [id]: _removed, ...remaining } = positions;
       commit({
         positions: remaining,
         nodes: nodes.filter((n) => n.id !== id),
