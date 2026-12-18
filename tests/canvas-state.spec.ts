@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   extractCanvasDocument,
   restoreCanvasDocument,
+  sameCanvasDocument,
   type CanvasState,
 } from "../src/primitives/canvas-state";
 
@@ -16,10 +17,12 @@ test("document helpers share immutable data and preserve non-document fields", (
     connecting: null,
     past: [],
     future: [],
+    transaction: null,
     saved: false,
   };
   const before = structuredClone(state);
   const document = extractCanvasDocument(state);
+  expect(sameCanvasDocument(document, structuredClone(document))).toBe(true);
   expect(Object.keys(document).sort()).toEqual(["edges", "nodes", "positions"]);
   expect(document.nodes).toBe(state.nodes);
   expect(document.positions).toBe(state.positions);
@@ -33,6 +36,7 @@ test("document helpers share immutable data and preserve non-document fields", (
     past: [document],
   };
   const restored = restoreCanvasDocument(state, source);
+  expect(sameCanvasDocument(document, restored)).toBe(false);
   expect(restored).toEqual({ ...before, positions: source.positions });
   expect(state).toEqual(before);
   expect(restoreCanvasDocument(restored, document)).toEqual(before);

@@ -5,9 +5,11 @@
   definePrimitive,
 } from "@ui-sdk/core";
 import { createGraph } from "../behaviors/graph";
+import { createHistory } from "../behaviors/history";
 import {
   extractCanvasDocument,
   restoreCanvasDocument,
+  sameCanvasDocument,
   types,
   type CanvasDocument,
   type CanvasState,
@@ -81,6 +83,7 @@ export const canvas = definePrimitive({
     connecting: null,
     past: [],
     future: [],
+    transaction: null,
     saved: true,
   }),
   api: (context) => {
@@ -91,32 +94,35 @@ export const canvas = definePrimitive({
       minZoom: () => 0.05,
       maxZoom: () => 2.5,
     });
+    const documentHistory = createHistory<CanvasDocument>(context, {
+      snapshot: () => extractCanvasDocument(get()),
+      equals: sameCanvasDocument,
+      set(document, patch, reason) {
+        const state = get();
+        const restoring = reason === "restore" || reason === "cancel";
+        const persist = reason === "record" || reason === "restore";
+        set({
+          ...restoreCanvasDocument(state, document),
+          ...patch,
+          saved: persist ? saveDocument(document) : state.saved,
+          selected: document.nodes.some((node) => node.id === state.selected)
+            ? state.selected
+            : null,
+          connecting: restoring ? null : state.connecting,
+          moving: restoring ? null : state.moving,
+        });
+      },
+    });
     function commit(changes: Partial<CanvasDocument>) {
-      const before = extractCanvasDocument(get());
-      const saved = saveDocument({ ...before, ...changes });
-      set({
+      return documentHistory.record({
+        ...extractCanvasDocument(get()),
         ...changes,
-        saved,
-        past: [...get().past.slice(-49), before],
-        future: [],
       });
-      return true;
     }
     function history(direction: "past" | "future") {
-      const state = get();
-      const stack = state[direction];
-      const previous = stack.at(-1);
-      if (!previous) return;
-      const other = direction === "past" ? "future" : "past";
-      set({
-        ...restoreCanvasDocument(state, previous),
-        saved: saveDocument(previous),
-        [direction]: stack.slice(0, -1),
-        [other]: [...state[other], extractCanvasDocument(state)],
-        selected: null,
-        connecting: null,
-        moving: null,
-      });
+      return direction === "past"
+        ? documentHistory.undo()
+        : documentHistory.redo();
     }
     const graph = createGraph(context, {
       set: commit,
@@ -202,6 +208,7 @@ export const canvas = definePrimitive({
       add,
       remove,
       history,
+      documentHistory,
       select: (selected: string | null) => set({ selected }),
       disconnect: graph.removeEdge,
       rename(id: string, name: string) {

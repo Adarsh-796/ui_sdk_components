@@ -130,11 +130,82 @@ test("pointer connection rejects duplicates and self-links", async ({ page }) =>
   expect((await graph(page)).edges).toHaveLength(4);
 });
 
-test("history retains only the last 50 edits", async ({ page }) => {
+test("restore keeps valid selection and drops a selected node that disappears", async ({ page }) => {
+  const lead = button(page, "New lead");
+  await lead.click();
+  await lead.press("Alt+ArrowDown");
+  await button(page, "Undo").click();
+  await expect(lead).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Redo").click();
+  await expect(lead).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Add node").click();
+  await page.getByText("Delay", { exact: true }).click();
+  await expect(button(page, "Delay")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Undo").click();
+  await expect(button(page, "Delay")).toHaveCount(0);
+  await button(page, "Redo").click();
+  await expect(button(page, "Delay")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("canvas transactions persist only the final document and undo atomically", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const path = "/src/primitives/canvas.ts";
+    const { canvas }: typeof import("../src/primitives/canvas") = await import(path);
+    const instance = canvas({ id: "transaction-test" });
+    const { api } = instance;
+    const history = api.documentHistory;
+    const saved = () => localStorage.getItem("flowboard.v1");
+    const initial = saved();
+    try {
+      history.beginTransaction();
+      api.rename("start", "Draft");
+      api.remove("rule");
+      const preview = saved();
+      history.cancelTransaction();
+      const cancelled = instance.get();
+      history.beginTransaction();
+      api.rename("start", "Draft");
+      api.rename("start", "New lead");
+      const netZero = history.commitTransaction();
+      const unchanged = saved();
+      history.beginTransaction();
+      api.rename("start", "Published");
+      api.remove("rule");
+      history.commitTransaction();
+      const committed = saved();
+      const count = history.past.length;
+      history.undo();
+      const restored = saved();
+      history.redo();
+      return {
+        initial, preview, cancelled, netZero, unchanged, count,
+        committed, restored, redone: saved(),
+      };
+    } finally {
+      instance.destroy();
+    }
+  });
+  expect(result.preview).toBe(result.initial);
+  expect(result.cancelled.nodes[0].name).toBe("New lead");
+  expect(result.cancelled.edges).toHaveLength(4);
+  expect(result.cancelled.past).toHaveLength(0);
+  expect(result.netZero).toBe(false);
+  expect(result.unchanged).toBe(result.initial);
+  expect(result.count).toBe(1);
+  expect(JSON.parse(result.committed!).edges).toHaveLength(1);
+  expect(JSON.parse(result.committed!).nodes[0].name).toBe("Published");
+  const restored = JSON.parse(result.restored!);
+  expect(restored.nodes[0].name).toBe("New lead");
+  expect(restored.positions.rule).toEqual({ x: 600, y: 0 });
+  expect(restored.edges).toHaveLength(4);
+  expect(result.redone).toBe(result.committed);
+});
+
+test("history retains only the last 100 edits", async ({ page }) => {
   test.setTimeout(60000);
   await button(page, "New lead").focus();
-  for (let i = 0; i < 51; i++) await page.keyboard.press("Alt+ArrowRight");
-  for (let i = 0; i < 50; i++) await page.keyboard.press("Control+z");
+  for (let i = 0; i < 101; i++) await page.keyboard.press("Alt+ArrowRight");
+  for (let i = 0; i < 100; i++) await page.keyboard.press("Control+z");
   await expect(button(page, "Undo")).toBeDisabled();
   expect((await graph(page)).positions.start.x).toBe(10);
 });
