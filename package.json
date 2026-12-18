@@ -4,6 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test": "playwright test tests/canvas",
+    "profile:canvas": "playwright test tests/profile.spec.ts",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
@@ -13,11 +15,13 @@
     "@tailwindcss/vite": "^4.3.5",
     "@ui-sdk/core": "^0.1.0-beta.16",
     "@ui-sdk/react": "^0.1.0-beta.16",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
