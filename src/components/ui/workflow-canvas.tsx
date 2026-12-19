@@ -6,6 +6,7 @@
   useSyncExternalStore,
 } from "react";
 import { createParts, usePart, usePrimitive } from "@ui-sdk/react/primitive";
+import { isCanvasControl } from "../../primitives/canvas-interactions";
 import {
   Dialog,
   DialogBackdrop,
@@ -133,6 +134,7 @@ export function WorkflowCanvas() {
     function onKey(event: KeyboardEvent) {
       if (
         dialog ||
+        isCanvasControl(event.target) ||
         !(event.ctrlKey || event.metaKey) ||
         event.key.toLowerCase() !== "z"
       )
@@ -249,7 +251,9 @@ export function WorkflowCanvas() {
                   ? "Connected to " + targets.join(", ")
                   : "No outgoing connections"
               }
-              onClick={() => api.select(id)}
+              onClick={(event) => {
+                if (!api.busy() && !isCanvasControl(event.target)) api.select(id);
+              }}
               className="pointer-events-auto flex size-full touch-none cursor-grab items-center gap-3 rounded-2xl border border-zinc-300 bg-white px-4 text-left shadow-[0_3px_6px_#25233a0a,0_1px_2px_#25233a0d] hover:border-violet-400 active:cursor-grabbing aria-pressed:border-violet-600 aria-pressed:ring-3 aria-pressed:ring-violet-100"
             >
               <SymbolTile kind={kind} />
@@ -281,16 +285,6 @@ export function WorkflowCanvas() {
                       api.viewport.reveal(api.viewport.rectOf(event.target), {
                         padding: 24,
                       });
-                  }}
-                  onKeyDown={(event) => {
-                    if (
-                      !connecting &&
-                      (event.key === "Enter" || event.key === " ")
-                    ) {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      api.connect.start(key);
-                    }
                   }}
                   className={`pointer-events-auto absolute grid size-6 -translate-1/2 touch-none cursor-crosshair place-items-center rounded-full ${input ? "left-0" : "left-full"}`}
                   style={{ top: offset(port) }}
