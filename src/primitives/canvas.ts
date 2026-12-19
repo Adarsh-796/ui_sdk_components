@@ -8,6 +8,7 @@
 } from "@ui-sdk/core";
 import { createGraph } from "../behaviors/graph";
 import { createHistory } from "../behaviors/history";
+import { createCanvasInteractions, isCanvasControl } from "./canvas-interactions";
 import {
   extractCanvasDocument,
   restoreCanvasDocument,
@@ -22,8 +23,7 @@ export { types, type Kind } from "./canvas-state";
 
 export const width = 214;
 export const height = 84;
-const storageKey = "flowboard.v1";
-const sample: CanvasDocument = {
+export const sample: CanvasDocument = {
   nodes: [
     { id: "start", kind: "webhook", name: "New lead" },
     { id: "clean", kind: "transform", name: "Format data" },
@@ -46,24 +46,10 @@ const sample: CanvasDocument = {
   ],
 };
 
-function loadDocument(): CanvasDocument {
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) return extractCanvasDocument(JSON.parse(saved));
-  } catch {
-    return sample;
-  }
-  return sample;
-}
-
-function saveDocument(document: CanvasDocument) {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(document));
-    return true;
-  } catch {
-    return false;
-  }
-}
+type CanvasOptions = {
+  initialDocument?: CanvasDocument;
+  onDocumentChange?: (document: CanvasDocument) => void;
+};
 
 export function outputs(kind: Kind) {
   return kind === "condition" ? ["yes", "no"] : ["out"];
@@ -77,8 +63,9 @@ export function offset(port: string) {
 
 export const canvas = definePrimitive({
   name: "workflow",
-  state: (): CanvasState => ({
-    ...loadDocument(),
+  options: { initialDocument: "value", onDocumentChange: "callback" },
+  state: (options: CanvasOptions): CanvasState => ({
+    ...extractCanvasDocument(options.initialDocument ?? sample),
     viewport: { x: 0, y: 0, zoom: 1 },
     selected: [],
     moving: null,
@@ -86,15 +73,21 @@ export const canvas = definePrimitive({
     past: [],
     future: [],
     transaction: null,
-    saved: true,
   }),
   api: (context) => {
     const { get, set } = context.store;
+    const pointers = createCanvasInteractions();
+    const busy = () => pointers.active() || !!get().moving || !!get().connecting;
     const viewport = createViewport(context, {
       key: "viewport",
       surface: () => context.element("root"),
       minZoom: () => 0.05,
       maxZoom: () => 2.5,
+      set(value, { reason }) {
+        if (reason !== "drag" && reason !== "pinch" && busy()) return false;
+        set({ viewport: value });
+        return true;
+      },
     });
     const documentHistory = createHistory<CanvasDocument>(context, {
       snapshot: () => extractCanvasDocument(get()),
@@ -102,14 +95,15 @@ export const canvas = definePrimitive({
       set(document, patch, reason) {
         const state = get();
         const restoring = reason === "restore" || reason === "cancel";
-        const persist = reason === "record" || reason === "restore";
         set({
           ...restoreCanvasDocument(state, document),
           ...patch,
-          saved: persist ? saveDocument(document) : state.saved,
           connecting: restoring ? null : state.connecting,
           moving: restoring ? null : state.moving,
         });
+        if (reason === "record" || reason === "restore") {
+          context.options().onDocumentChange?.(extractCanvasDocument(document));
+        }
       },
     });
     function commit(changes: Partial<CanvasDocument>) {
@@ -119,6 +113,7 @@ export const canvas = definePrimitive({
       });
     }
     function history(direction: "past" | "future") {
+      if (busy()) return false;
       return direction === "past"
         ? documentHistory.undo()
         : documentHistory.redo();
@@ -225,6 +220,8 @@ export const canvas = definePrimitive({
       });
     }
     return {
+      pointers,
+      busy,
       viewport,
       move,
       connect,
@@ -248,15 +245,19 @@ export const canvas = definePrimitive({
   slots: (slot) => ({
     root: slot({
       attrs: () => ({ tabindex: "0" }),
+      bind: (el, { api }) => api.pointers.bind(el),
       on: {
-        wheel: (event, { api }) => api.viewport.wheel(event),
+        wheel: (event, { api }) => {
+          if (!api.busy() && !isCanvasControl(event.target)) api.viewport.wheel(event);
+        },
         pointerdown: (event, { el, api }) => {
-          if (event.target !== el) return;
+          if (!el || event.target !== el || api.connect.active()) return;
+          if (!api.pointers.claim(event, el, true)) return;
           api.clear();
-          api.connect.cancel();
           api.viewport.pointerdown(event);
         },
         keydown: (event, { api }) => {
+          if (event.defaultPrevented || api.pointers.active() || isCanvasControl(event.target)) return;
           if (api.connect.active()) api.connect.keydown(event);
           else if (event.key === "Escape") api.clear();
           else if (
@@ -277,15 +278,15 @@ export const canvas = definePrimitive({
             api.viewport.reveal(api.viewport.rectOf(el), { padding: 24 });
         },
         pointerdown: (event, { el, key, api }) => {
-          if (!el) return;
+          if (!el || api.busy() || !api.pointers.claim(event, el)) return;
           api.select(key);
           api.move.pointerdown(event, key, el);
         },
         keydown: (event, { key, api }) => {
-          if (api.connect.active()) return;
+          if (api.connect.active() || isCanvasControl(event.target)) return;
           if (event.key === "Delete" || event.key === "Backspace")
             api.remove(key);
-          else api.move.keydown(event, key);
+          else if (!api.busy()) api.move.keydown(event, key);
         },
       },
     }),
@@ -293,8 +294,16 @@ export const canvas = definePrimitive({
       props: { value: "string" },
       on: {
         pointerdown: (event, { el, api, key }) => {
-          if (el && !key.endsWith(":in"))
-            api.connect.pointerdown(event, key, el);
+          if (!el || key.endsWith(":in") || api.busy()) return;
+          if (api.pointers.claim(event, el)) api.connect.pointerdown(event, key, el);
+        },
+        keydown: (event, { api, key }) => {
+          if (api.busy() || key.endsWith(":in") || isCanvasControl(event.target)) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            api.connect.start(key);
+          }
         },
       },
     }),

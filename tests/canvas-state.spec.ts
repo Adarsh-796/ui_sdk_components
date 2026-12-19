@@ -18,7 +18,6 @@ test("document helpers share immutable data and preserve non-document fields", (
     past: [],
     future: [],
     transaction: null,
-    saved: false,
   };
   const before = structuredClone(state);
   const document = extractCanvasDocument(state);
@@ -32,7 +31,6 @@ test("document helpers share immutable data and preserve non-document fields", (
     ...state,
     positions: { a: { x: 0, y: 0 } },
     selected: [],
-    saved: true,
     past: [document],
   };
   const restored = restoreCanvasDocument(state, source);

@@ -4,7 +4,7 @@ const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
 async function graph(page: Page) {
-  return page.evaluate(() => JSON.parse(localStorage.getItem("flowboard.v1")!));
+  return page.evaluate(() => JSON.parse(localStorage.getItem("flowboard.v1")!).document);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -28,6 +28,39 @@ test("select, deselect, move, undo, redo and invalidate redo", async ({ page }) 
   await button(page, "Undo").click();
   await lead.press("Alt+ArrowRight");
   await expect(button(page, "Redo")).toBeDisabled();
+});
+
+test("node and edge elements survive edits and keep their labels in sync", async ({ page }) => {
+  const lead = button(page, "New lead");
+  const edge = button(page, "Disconnect New lead from Format data");
+  const originalLead = await lead.elementHandle();
+  const originalEdge = await edge.elementHandle();
+  await button(page, "Format data").click();
+  await button(page, "Rename node").click();
+  await page.getByLabel("Node name").fill("Normalize");
+  await button(page, "Save").click();
+  await expect(lead).toHaveAttribute("aria-description", "Connected to Normalize");
+  await expect(button(page, "Disconnect New lead from Normalize")).toBeVisible();
+  await button(page, "Undo").click();
+  await expect(edge).toBeVisible();
+  expect(await lead.evaluate((el, old) => el === old, originalLead)).toBe(true);
+  expect(await edge.evaluate((el, old) => el === old, originalEdge)).toBe(true);
+});
+
+test("the optional minimap tracks zoom, deletion and undo", async ({ page }) => {
+  const map = page.locator("main > svg");
+  await expect(map).toHaveCount(0);
+  await page.goto("/tests/profile.html?minimap");
+  await expect(map.locator("rect")).toHaveCount(6);
+  const view = map.locator("rect").last();
+  await expect.poll(async () => Number(await view.getAttribute("width"))).toBeGreaterThan(0);
+  const width = Number(await view.getAttribute("width"));
+  await button(page, "Zoom in").click();
+  await expect.poll(async () => Number(await view.getAttribute("width"))).toBeLessThan(width);
+  await button(page, "New lead").press("Delete");
+  await expect(map.locator("rect")).toHaveCount(5);
+  await button(page, "Undo").click();
+  await expect(map.locator("rect")).toHaveCount(6);
 });
 
 test("selection actions only affect existing nodes and leave redo intact", async ({ page }) => {
@@ -213,7 +246,18 @@ test("canvas transactions persist only the final document and undo atomically", 
   const result = await page.evaluate(async () => {
     const path = "/src/primitives/canvas.ts";
     const { canvas }: typeof import("../src/primitives/canvas") = await import(path);
-    const instance = canvas({ id: "transaction-test" });
+    const controllerPath = "/src/controllers/canvas-persistence.ts";
+    const { createCanvasPersistence, localCanvasStorage }: typeof import("../src/controllers/canvas-persistence") =
+      await import(controllerPath);
+    const controller = createCanvasPersistence(localCanvasStorage, () => {});
+    let pending: Promise<void> | undefined;
+    const instance = canvas({
+      id: "transaction-test",
+      initialDocument: await controller.load(),
+      onDocumentChange(document) {
+        pending = controller.onDocumentChange(document);
+      },
+    });
     const { api } = instance;
     const history = api.documentHistory;
     const saved = () => localStorage.getItem("flowboard.v1");
@@ -222,6 +266,7 @@ test("canvas transactions persist only the final document and undo atomically", 
       history.beginTransaction();
       api.rename("start", "Draft");
       api.remove("rule");
+      await pending;
       const preview = saved();
       history.cancelTransaction();
       const cancelled = instance.get();
@@ -229,16 +274,20 @@ test("canvas transactions persist only the final document and undo atomically", 
       api.rename("start", "Draft");
       api.rename("start", "New lead");
       const netZero = history.commitTransaction();
+      await pending;
       const unchanged = saved();
       history.beginTransaction();
       api.rename("start", "Published");
       api.remove("rule");
       history.commitTransaction();
+      await pending;
       const committed = saved();
       const count = history.past.length;
       history.undo();
+      await pending;
       const restored = saved();
       history.redo();
+      await pending;
       return {
         initial, preview, cancelled, netZero, unchanged, count,
         committed, restored, redone: saved(),
@@ -254,9 +303,9 @@ test("canvas transactions persist only the final document and undo atomically", 
   expect(result.netZero).toBe(false);
   expect(result.unchanged).toBe(result.initial);
   expect(result.count).toBe(1);
-  expect(JSON.parse(result.committed!).edges).toHaveLength(1);
-  expect(JSON.parse(result.committed!).nodes[0].name).toBe("Published");
-  const restored = JSON.parse(result.restored!);
+  expect(JSON.parse(result.committed!).document.edges).toHaveLength(1);
+  expect(JSON.parse(result.committed!).document.nodes[0].name).toBe("Published");
+  const restored = JSON.parse(result.restored!).document;
   expect(restored.nodes[0].name).toBe("New lead");
   expect(restored.positions.rule).toEqual({ x: 600, y: 0 });
   expect(restored.edges).toHaveLength(4);
@@ -272,17 +321,57 @@ test("history retains only the last 100 edits", async ({ page }) => {
   expect((await graph(page)).positions.start.x).toBe(10);
 });
 
-test("invalid JSON falls back to the sample and failed writes keep edits in memory", async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("flowboard.v1", "{");
-    Storage.prototype.setItem = () => { throw new Error("Storage unavailable"); };
-  });
+test("invalid JSON opens the sample without autosaving over unreadable data", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("flowboard.v1", "{"));
   await page.reload();
+  await expect(page.getByText(/Could not load workflow/)).toBeVisible();
+  await button(page, "New lead").press("Delete");
+  await expect(page.getByText(/Autosave paused/)).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("flowboard.v1"))).toBe("{");
+});
+
+test("legacy storage loads without rewriting and manual save upgrades the schema", async ({ page }) => {
+  const legacy = {
+    nodes: [{ id: "legacy", name: "Legacy step", kind: "delay" }],
+    positions: { legacy: { x: 60, y: 30 } },
+    edges: [],
+  };
+  await page.evaluate(data => localStorage.setItem("flowboard.v1", JSON.stringify(data)), legacy);
+  await page.reload();
+  await button(page, "Legacy step").click();
+  await button(page, "Zoom in").click();
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("flowboard.v1")!));
+  expect(await stored()).toEqual(legacy);
+  await button(page, "Save workflow").click();
+  await expect.poll(stored).toEqual({ version: 1, document: legacy });
+});
+
+test("manual save, failed autosave, undo to clean and retry", async ({ page }) => {
+  await button(page, "Save workflow").click();
+  await expect(page.getByText("Saved locally")).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("flowboard.v1")!).version)).toBe(1);
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "flowboard.v1" && !sessionStorage.getItem("retry"))
+        throw new Error("Storage unavailable");
+      write.call(this, key, value);
+    };
+  });
   await button(page, "New lead").press("Delete");
   await expect(page.getByText("Changes unsaved")).toBeVisible();
   await expect(button(page, "New lead")).toHaveCount(0);
   await button(page, "Undo").click();
   await expect(button(page, "New lead")).toBeVisible();
+  await expect(page.getByText("Saved locally")).toBeVisible();
+  await button(page, "Redo").click();
+  await expect(page.getByText("Changes unsaved")).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("retry", "yes"));
+  await button(page, "Save workflow").click();
+  await expect(page.getByText("Saved locally")).toBeVisible();
+  await page.reload();
+  await expect(button(page, "Format data")).toBeVisible();
+  await expect(button(page, "New lead")).toHaveCount(0);
 });
 
 test("edits preserve earlier documents and persist only document fields", async ({ page }) => {
