@@ -6,8 +6,33 @@ declare global {
   interface Window {
     commits: { phase: string; actualDuration: number; baseDuration: number }[];
     agent: ReturnType<typeof createAgent>;
+    nodeRenders: string[];
   }
 }
+
+test("adding a node only renders the new node when selection is empty", async ({ page }) => {
+  test.setTimeout(120000);
+  await page.addInitScript(() => { window.nodeRenders = []; });
+  // Instrument Vite's output so the counter cannot change compiler decisions.
+  await page.route("**/canvas-nodes.tsx*", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      /function CanvasNode\([^)]*\)\s*\{/,
+      "$& window.nodeRenders.push(arguments[0].node.id);",
+    );
+    await route.fulfill({ response, body });
+  });
+  await page.goto("/tests/profile.html");
+  await expect(page.getByRole("button", { name: "New lead", exact: true })).toBeVisible();
+  const mounted = await page.evaluate(() => window.nodeRenders.splice(0));
+  expect(new Set(mounted).size).toBe(5);
+  await page.getByRole("button", { name: "Add node" }).click();
+  await page.getByText("Delay", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Delay", exact: true })).toBeVisible();
+  const rendered = await page.evaluate(() => window.nodeRenders);
+  expect(new Set(rendered).size).toBe(1);
+  expect(mounted).not.toContain(rendered[0]);
+});
 
 for (const size of [5, 100]) {
   test("profile " + size + " nodes", async ({ page, browser }, testInfo) => {
@@ -50,14 +75,23 @@ for (const size of [5, 100]) {
       await page.goto("/tests/profile.html");
       await expect(node).toBeVisible();
       await capture("mount", run);
-      await drag(100, 120);
+      const beforePan = (await node.boundingBox())!;
+      await drag(15, 120);
       await capture("pan", run);
       const box = (await node.boundingBox())!;
+      expect(box.x - beforePan.x).toBeCloseTo(60, 0);
       await drag(box.x + box.width / 2, box.y + box.height / 2);
       await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
       await capture("move", run);
       await page.getByRole("button", { name: "Undo" }).click();
       await capture("undo", run);
+      await page.getByRole("button", { name: "Add node" }).click();
+      await capture("dialog", run);
+      await page.getByText("Delay", { exact: true }).click();
+      await expect(page.getByRole("button", { name: "Delay", exact: true })).toBeVisible();
+      await capture("add", run);
+      await page.getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByRole("button", { name: "Delay", exact: true })).toHaveCount(0);
     }
     await writeFile(
       testInfo.outputPath("react-profiler.json"),

@@ -77,6 +77,8 @@ Run `npm ci` and use installed Chrome, or install Playwright Chromium with `npx 
 
 ## React Profiler baseline
 
+**Correction from the [scale benchmark](canvas-scale.md)**. The historical 100-node pan started over Step 0. Treat that row as an unverified gesture. The harness now checks actual viewport movement.
+
 Measured with React 19.3.1 in Vite development mode, StrictMode, headless Chrome 159.0.8154.59 on Windows at 1280 × 720. Each scenario ran three times, with a page navigation before each sequence. The sample has 5 nodes and 4 edges. The synthetic graph has 100 transform nodes in a 10 × 10 grid with 99 sequential edges. Both use automatic fit, so their zoom levels differ.
 
 Each time is the median across three runs of summed React `actualDuration` per action, in milliseconds. Parentheses show the observed range. Counts are Profiler commits per run. Mount includes initial framing. Both gestures use 12 mouse steps over 60 × 30 screen pixels. Each capture waits two animation frames. Undo uses the toolbar.

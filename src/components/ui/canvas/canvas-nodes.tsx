@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { createParts } from "@ui-sdk/react/primitive";
 import { Braces, Clock, GitBranch, Mail, Pencil, Table2, Trash2, Webhook } from "lucide-react";
 import { canvas, height, offset, outputs, types, width, type Kind } from "../../../primitives/canvas";
@@ -57,7 +58,8 @@ export function CanvasNodeLayer({ handle, onRename }: NodeLayerProps) {
   ));
 }
 
-function CanvasNode({
+// The compiler caches the mapped list as a whole. Adding a node invalidates it.
+const CanvasNode = memo(function CanvasNode({
   handle, node, onRename, connections,
 }: NodeLayerProps & { node: Step; connections?: string }) {
   const { id, kind, name } = node;
@@ -119,7 +121,7 @@ function CanvasNode({
       )}
     </div>
   );
-}
+});
 
 function CanvasPort({
   handle, node, port,

@@ -1,9 +1,10 @@
-﻿import { memo, useEffect, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import { usePrimitive } from "@ui-sdk/react/primitive";
 import { isCanvasControl } from "../../primitives/canvas-interactions";
 import {
   createCanvasPersistence,
   localCanvasStorage,
+  type CanvasStorage,
   type SaveStatus,
 } from "../../controllers/canvas-persistence";
 import {
@@ -18,10 +19,10 @@ import { CanvasMinimap, CanvasViewport } from "./canvas/canvas-viewport";
 import { CanvasNodeLayer } from "./canvas/canvas-nodes";
 import type { CanvasHandle } from "./canvas/canvas-view";
 
-export function WorkflowCanvas({ minimap = false }: { minimap?: boolean }) {
+export function WorkflowCanvas({ minimap, storage }: { minimap?: boolean; storage?: CanvasStorage }) {
   const [status, setStatus] = useState<SaveStatus>("new");
   const [persistence] = useState(() =>
-    createCanvasPersistence(localCanvasStorage, setStatus),
+    createCanvasPersistence(storage ?? localCanvasStorage, setStatus),
   );
   const [initial, setInitial] = useState<CanvasDocument>();
   useEffect(() => {
@@ -40,7 +41,7 @@ export function WorkflowCanvas({ minimap = false }: { minimap?: boolean }) {
       initial={initial}
       persistence={persistence}
       status={status}
-      minimap={minimap}
+      minimap={minimap ?? false}
     />
   );
 }
@@ -94,8 +95,7 @@ function CanvasEditor({
   );
 }
 
-// Save status and dialog changes otherwise render every node and edge.
-const CanvasScene = memo(function CanvasScene({
+function CanvasScene({
   handle,
   minimap,
   openDialog,
@@ -114,4 +114,4 @@ const CanvasScene = memo(function CanvasScene({
       {minimap && <CanvasMinimap handle={handle} frame={frame} />}
     </>
   );
-});
+}
