@@ -30,6 +30,39 @@ test("select, deselect, move, undo, redo and invalidate redo", async ({ page }) 
   await expect(button(page, "Redo")).toBeDisabled();
 });
 
+test("node and edge elements survive edits and keep their labels in sync", async ({ page }) => {
+  const lead = button(page, "New lead");
+  const edge = button(page, "Disconnect New lead from Format data");
+  const originalLead = await lead.elementHandle();
+  const originalEdge = await edge.elementHandle();
+  await button(page, "Format data").click();
+  await button(page, "Rename node").click();
+  await page.getByLabel("Node name").fill("Normalize");
+  await button(page, "Save").click();
+  await expect(lead).toHaveAttribute("aria-description", "Connected to Normalize");
+  await expect(button(page, "Disconnect New lead from Normalize")).toBeVisible();
+  await button(page, "Undo").click();
+  await expect(edge).toBeVisible();
+  expect(await lead.evaluate((el, old) => el === old, originalLead)).toBe(true);
+  expect(await edge.evaluate((el, old) => el === old, originalEdge)).toBe(true);
+});
+
+test("the optional minimap tracks zoom, deletion and undo", async ({ page }) => {
+  const map = page.locator("main > svg");
+  await expect(map).toHaveCount(0);
+  await page.goto("/tests/profile.html?minimap");
+  await expect(map.locator("rect")).toHaveCount(6);
+  const view = map.locator("rect").last();
+  await expect.poll(async () => Number(await view.getAttribute("width"))).toBeGreaterThan(0);
+  const width = Number(await view.getAttribute("width"));
+  await button(page, "Zoom in").click();
+  await expect.poll(async () => Number(await view.getAttribute("width"))).toBeLessThan(width);
+  await button(page, "New lead").press("Delete");
+  await expect(map.locator("rect")).toHaveCount(5);
+  await button(page, "Undo").click();
+  await expect(map.locator("rect")).toHaveCount(6);
+});
+
 test("selection actions only affect existing nodes and leave redo intact", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const path = "/src/primitives/canvas.ts";
