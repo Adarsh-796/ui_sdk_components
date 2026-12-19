@@ -8,6 +8,15 @@
 import { createParts, usePart, usePrimitive } from "@ui-sdk/react/primitive";
 import { isCanvasControl } from "../../primitives/canvas-interactions";
 import {
+  createCanvasPersistence,
+  localCanvasStorage,
+  type SaveStatus,
+} from "../../controllers/canvas-persistence";
+import {
+  extractCanvasDocument,
+  type CanvasDocument,
+} from "../../primitives/canvas-state";
+import {
   Dialog,
   DialogBackdrop,
   DialogClose,
@@ -28,6 +37,7 @@ import {
   Pencil,
   Plus,
   Redo2,
+  Save,
   Table2,
   Trash2,
   Undo2,
@@ -39,6 +49,7 @@ import {
   height,
   offset,
   outputs,
+  sample,
   types,
   width,
   type Kind,
@@ -95,8 +106,50 @@ const shortcuts = [
   ["Undo / redo", "Ctrl / ⌘ + Z / Shift + Z"],
 ];
 
+const statusText: Record<SaveStatus, string> = {
+  new: "New workflow",
+  saved: "Saved locally",
+  saving: "Saving…",
+  unsaved: "Changes unsaved",
+  "load-error": "Could not load workflow. Autosave paused.",
+  "save-error": "Changes unsaved",
+};
+
 export function WorkflowCanvas() {
-  const handle = usePrimitive(canvas, {});
+  const [status, setStatus] = useState<SaveStatus>("new");
+  const [persistence] = useState(() =>
+    createCanvasPersistence(localCanvasStorage, setStatus),
+  );
+  const [initial, setInitial] = useState<CanvasDocument>();
+  useEffect(() => {
+    let active = true;
+    persistence.load().then((document) => {
+      if (active) setInitial(document ?? sample);
+    });
+    return () => {
+      active = false;
+    };
+  }, [persistence]);
+
+  if (!initial) return <p role="status">Loading workflow…</p>;
+  return (
+    <CanvasEditor initial={initial} persistence={persistence} status={status} />
+  );
+}
+
+function CanvasEditor({
+  initial,
+  persistence,
+  status,
+}: {
+  initial: CanvasDocument;
+  persistence: ReturnType<typeof createCanvasPersistence>;
+  status: SaveStatus;
+}) {
+  const handle = usePrimitive(canvas, {
+    initialDocument: initial,
+    onDocumentChange: persistence.onDocumentChange,
+  });
   const { api, instance } = handle;
   const state = useSyncExternalStore(instance.subscribe, instance.get);
   const { nodes, positions, edges, moving, connecting, selected, viewport } =
@@ -104,10 +157,10 @@ export function WorkflowCanvas() {
   const { zoom, x, y } = viewport;
   const frame = useRef<HTMLDivElement>(null);
   const [dialog, setDialog] = useState<"add" | "help" | "rename" | null>(null);
-  const saved = state.saved;
-  const current = selected.length === 1
-    ? nodes.find((node) => node.id === selected[0])
-    : undefined;
+  const current =
+    selected.length === 1
+      ? nodes.find((node) => node.id === selected[0])
+      : undefined;
 
   useLayoutEffect(() => {
     const element = frame.current!;
@@ -252,7 +305,8 @@ export function WorkflowCanvas() {
                   : "No outgoing connections"
               }
               onClick={(event) => {
-                if (!api.busy() && !isCanvasControl(event.target)) api.select(id);
+                if (!api.busy() && !isCanvasControl(event.target))
+                  api.select(id);
               }}
               className="pointer-events-auto flex size-full touch-none cursor-grab items-center gap-3 rounded-2xl border border-zinc-300 bg-white px-4 text-left shadow-[0_3px_6px_#25233a0a,0_1px_2px_#25233a0d] hover:border-violet-400 active:cursor-grabbing aria-pressed:border-violet-600 aria-pressed:ring-3 aria-pressed:ring-violet-100"
             >
@@ -361,12 +415,33 @@ export function WorkflowCanvas() {
         <h1 className="truncate text-sm font-semibold">Lead routing</h1>
         <span
           role="status"
-          className="ms-auto hidden items-center gap-1.5 text-xs text-zinc-500 md:flex"
+          className={`ms-auto items-center gap-1.5 text-xs md:flex ${
+            status.endsWith("-error")
+              ? "text-red-700 max-md:absolute max-md:top-20 max-md:left-3 max-md:z-10 max-md:rounded-md max-md:bg-white max-md:p-2"
+              : "hidden text-zinc-500"
+          }`}
         >
-          {saved && <Check size={15} />}
-          {saved ? "Saved locally" : "Changes unsaved"}
+          {status === "saved" && <Check size={15} />}
+          {statusText[status]}
         </span>
         <div className="ms-auto flex md:ms-2">
+          <button
+            className={tool}
+            title={
+              status === "load-error"
+                ? "Replace unreadable workflow"
+                : status === "save-error"
+                  ? "Retry save"
+                  : "Save workflow"
+            }
+            aria-label="Save workflow"
+            disabled={status === "saving" || !!state.transaction}
+            onClick={() =>
+              persistence.save(extractCanvasDocument(instance.get()))
+            }
+          >
+            <Save size={18} />
+          </button>
           <button
             className={tool}
             title="Undo"

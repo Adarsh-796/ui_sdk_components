@@ -23,8 +23,7 @@ export { types, type Kind } from "./canvas-state";
 
 export const width = 214;
 export const height = 84;
-const storageKey = "flowboard.v1";
-const sample: CanvasDocument = {
+export const sample: CanvasDocument = {
   nodes: [
     { id: "start", kind: "webhook", name: "New lead" },
     { id: "clean", kind: "transform", name: "Format data" },
@@ -47,24 +46,10 @@ const sample: CanvasDocument = {
   ],
 };
 
-function loadDocument(): CanvasDocument {
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) return extractCanvasDocument(JSON.parse(saved));
-  } catch {
-    return sample;
-  }
-  return sample;
-}
-
-function saveDocument(document: CanvasDocument) {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(document));
-    return true;
-  } catch {
-    return false;
-  }
-}
+type CanvasOptions = {
+  initialDocument?: CanvasDocument;
+  onDocumentChange?: (document: CanvasDocument) => void;
+};
 
 export function outputs(kind: Kind) {
   return kind === "condition" ? ["yes", "no"] : ["out"];
@@ -78,8 +63,9 @@ export function offset(port: string) {
 
 export const canvas = definePrimitive({
   name: "workflow",
-  state: (): CanvasState => ({
-    ...loadDocument(),
+  options: { initialDocument: "value", onDocumentChange: "callback" },
+  state: (options: CanvasOptions): CanvasState => ({
+    ...extractCanvasDocument(options.initialDocument ?? sample),
     viewport: { x: 0, y: 0, zoom: 1 },
     selected: [],
     moving: null,
@@ -87,7 +73,6 @@ export const canvas = definePrimitive({
     past: [],
     future: [],
     transaction: null,
-    saved: true,
   }),
   api: (context) => {
     const { get, set } = context.store;
@@ -110,14 +95,15 @@ export const canvas = definePrimitive({
       set(document, patch, reason) {
         const state = get();
         const restoring = reason === "restore" || reason === "cancel";
-        const persist = reason === "record" || reason === "restore";
         set({
           ...restoreCanvasDocument(state, document),
           ...patch,
-          saved: persist ? saveDocument(document) : state.saved,
           connecting: restoring ? null : state.connecting,
           moving: restoring ? null : state.moving,
         });
+        if (reason === "record" || reason === "restore") {
+          context.options().onDocumentChange?.(extractCanvasDocument(document));
+        }
       },
     });
     function commit(changes: Partial<CanvasDocument>) {

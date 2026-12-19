@@ -27,13 +27,10 @@ type InteractionState = {
   connecting: ConnectDraft | null;
 };
 
-type ApplicationState = { saved: boolean };
-
 export type CanvasState = CanvasDocument &
   EditorState &
   InteractionState &
-  HistoryState<CanvasDocument> &
-  ApplicationState;
+  HistoryState<CanvasDocument>;
 
 export function extractCanvasDocument(state: CanvasDocument): CanvasDocument {
   const { nodes, positions, edges } = state;
